@@ -232,9 +232,10 @@ module RubyLLM
     end
 
     def handle_tool_calls(response, &) # rubocop:disable Metrics/PerceivedComplexity
+      server_calls, client_calls = partition_tool_calls(response)
       halt_result = nil
 
-      response.tool_calls.each_value do |tool_call|
+      server_calls.each_value do |tool_call|
         @on[:new_message]&.call
         @on[:tool_call]&.call(tool_call)
         result = execute_tool tool_call
@@ -248,7 +249,28 @@ module RubyLLM
       end
 
       reset_tool_choice if forced_tool_choice?
-      halt_result || complete(&)
+
+      if client_calls.any?
+        Tool::Pause.new(client_tool_calls: client_calls, response: response)
+      else
+        halt_result || complete(&)
+      end
+    end
+
+    def partition_tool_calls(response)
+      server_calls = {}
+      client_calls = {}
+
+      response.tool_calls.each do |id, tool_call|
+        tool = tools[tool_call.name.to_sym]
+        if tool&.client_side?
+          client_calls[id] = tool_call
+        else
+          server_calls[id] = tool_call
+        end
+      end
+
+      [server_calls, client_calls]
     end
 
     def execute_tool(tool_call)

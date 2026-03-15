@@ -270,6 +270,62 @@ RSpec.describe RubyLLM::ActiveRecord::ActsAs do
       expect(response).to be_a(RubyLLM::Tool::Halt)
       expect(response.content).to eq('Halted response')
     end
+
+    context 'with client-side tools' do
+      class UserConfirmation < RubyLLM::Tool # rubocop:disable Lint/ConstantDefinitionInBlock,RSpec/LeakyConstantDeclaration
+        description 'Ask user to confirm an action'
+        param :action, desc: 'The action to confirm'
+        client_side
+      end
+
+      it 'returns a Pause' do
+        chat = Chat.create!(model: model)
+        chat.with_tools(UserConfirmation, Calculator)
+
+        tool_call = RubyLLM::ToolCall.new(
+          id: 'call_1', name: 'user_confirmation', arguments: { 'action' => 'delete' }
+        )
+
+        provider = chat.to_llm.instance_variable_get(:@provider)
+        allow(provider).to receive(:complete).and_return(
+          RubyLLM::Message.new(
+            role: :assistant, content: '',
+            tool_calls: { tool_call.id => tool_call }
+          )
+        )
+
+        result = chat.complete
+        expect(result).to be_a(RubyLLM::Tool::Pause)
+        expect(result.client_tool_calls).to have_key('call_1')
+      end
+
+      it 'persists server-side results but not client-side in mixed calls' do
+        chat = Chat.create!(model: model)
+        chat.with_tools(UserConfirmation, Calculator)
+
+        server_call = RubyLLM::ToolCall.new(
+          id: 'call_1', name: 'calculator', arguments: { 'expression' => '1+1' }
+        )
+        client_call = RubyLLM::ToolCall.new(
+          id: 'call_2', name: 'user_confirmation', arguments: { 'action' => 'send' }
+        )
+
+        provider = chat.to_llm.instance_variable_get(:@provider)
+        allow(provider).to receive(:complete).and_return(
+          RubyLLM::Message.new(
+            role: :assistant, content: '',
+            tool_calls: { server_call.id => server_call, client_call.id => client_call }
+          )
+        )
+
+        result = chat.complete
+        expect(result).to be_a(RubyLLM::Tool::Pause)
+
+        tool_messages = chat.messages.where(role: 'tool')
+        expect(tool_messages.count).to eq(1)
+        expect(tool_messages.first.content).to eq('2')
+      end
+    end
   end
 
   describe 'raw content support' do

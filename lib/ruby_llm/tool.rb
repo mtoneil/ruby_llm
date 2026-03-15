@@ -30,6 +30,16 @@ module RubyLLM
       end
     end
 
+    # Returned when client-side tool calls need handling
+    class Pause
+      attr_reader :client_tool_calls, :response
+
+      def initialize(client_tool_calls:, response:)
+        @client_tool_calls = client_tool_calls
+        @response = response
+      end
+    end
+
     class << self
       attr_reader :params_schema_definition
 
@@ -37,6 +47,16 @@ module RubyLLM
         return @description unless text
 
         @description = text
+      end
+
+      def client_side(value = true)
+        @client_side = value
+      end
+
+      def client_side?
+        return @client_side if defined?(@client_side)
+
+        false
       end
 
       def param(name, **options)
@@ -75,6 +95,10 @@ module RubyLLM
 
     def description
       self.class.description
+    end
+
+    def client_side?
+      self.class.client_side?
     end
 
     def parameters

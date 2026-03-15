@@ -505,6 +505,60 @@ end
 > **Sub-agents work perfectly without halt!** You can create sub-agents and stream their responses without using `halt`. The router will simply summarize what the sub-agent said, which is often helpful. Use `halt` only when you specifically want to skip the router's summary.
 {: .note }
 
+## Client-Side Tools
+
+Some tools shouldn't execute on the server, such as running browser code or collecting user input. Mark a tool as `client_side` to pause the turn and return control to the caller instead of running `execute`.
+
+### Declaring a client-side tool
+
+```ruby
+class RequestLocation < RubyLLM::Tool
+  description "Get the user's current geographic location"
+  client_side
+
+  # No execute method needed
+end
+```
+
+### Handling the pause
+
+When the model calls a client-side tool, `ask` returns a `RubyLLM::Tool::Pause` instead of a `RubyLLM::Message`:
+
+```ruby
+chat = RubyLLM.chat.with_tools(RequestLocation)
+
+result = chat.ask("What's the weather like where I am?")
+
+if result.is_a?(RubyLLM::Tool::Pause)
+  result.client_tool_calls.each do |id, tool_call|
+    puts "#{tool_call.name}: #{tool_call.arguments}"
+  end
+end
+```
+
+`Tool::Pause` exposes:
+- `client_tool_calls` — `Hash` of `id => RubyLLM::ToolCall` for every client tool call
+- `response` — the raw assistant `RubyLLM::Message` that triggered the pause
+
+### Resuming the conversation
+
+After handling the calls (running browser code, collecting user input, etc.), add results and call `complete`:
+
+```ruby
+chat.add_message(
+  role: :tool,
+  content: "{lat: 48.8584, lng: 2.2945}",
+  tool_call_id: "call_abcdefghij1234567890"
+)
+
+response = chat.complete
+puts response.content
+```
+
+### Mixed server and client tools
+
+If the model calls both kinds of tools in one turn, RubyLLM executes server-side tools immediately and pauses only on client-side ones.
+
 ## Model Context Protocol (MCP) Support
 
 For MCP server integration, check out the community-maintained [`ruby_llm-mcp`](https://github.com/patvice/ruby_llm-mcp) gem.
